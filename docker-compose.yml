@@ -1,0 +1,67 @@
+services:
+  otto-net:
+    build: .
+    container_name: otto-net
+    environment:
+      - LOG_LEVEL=INFO
+      - POSTGRES_DSN=postgresql://otto:otto@postgres:5432/ottonet
+      - CLICKHOUSE_HOST=clickhouse
+      - CLICKHOUSE_USER=otto
+      - CLICKHOUSE_PASSWORD=otto
+      - GEOIP_DB_PATH=/app/data/GeoLite2-City.mmdb
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "2055:2055/udp"
+      - "9090:9090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16
+    container_name: otto-postgres
+    environment:
+      - POSTGRES_DB=ottonet
+      - POSTGRES_USER=otto
+      - POSTGRES_PASSWORD=otto
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U otto -d ottonet" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    container_name: otto-clickhouse
+    environment:
+      - CLICKHOUSE_USER=otto
+      - CLICKHOUSE_PASSWORD=otto
+      - CLICKHOUSE_DB=otto
+    ports:
+      - "9000:9000"
+      - "8123:8123"
+    volumes:
+      - ./clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:8123/ping || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    image: grafana/grafana:12.0.0
+    container_name: otto-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana_data:/var/lib/grafana
