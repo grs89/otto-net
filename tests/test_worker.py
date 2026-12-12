@@ -79,3 +79,47 @@ async def test_flow_worker_batching_and_flush():
             await worker_task
         except asyncio.CancelledError:
             pass
+
+
+@pytest.mark.asyncio
+async def test_flow_worker_flush_empty_batch():
+    queue = asyncio.Queue()
+    with patch("app.worker.GeoIPEnricher"), patch("app.worker.DNSEnricher"), \
+         patch("app.worker.PostgresStorage"), patch("app.worker.ClickHouseStorage"):
+        worker = FlowWorker(queue)
+        await worker.flush()  # batch is empty, should return immediately
+        assert len(worker.batch) == 0
+
+
+@pytest.mark.asyncio
+async def test_flow_worker_loop_exception():
+    """Worker loop catches exceptions and continues."""
+    queue = asyncio.Queue()
+
+    event = FlowEvent(
+        src_ip="1.1.1.1", dst_ip="2.2.2.2", src_port=0, dst_port=0, protocol=0,
+        bytes=0, packets=0, start_time=datetime.now(timezone.utc),
+        end_time=datetime.now(timezone.utc), input_interface=0, output_interface=0
+    )
+    await queue.put(event)
+
+    with patch("app.worker.GeoIPEnricher") as mock_geoip_class, \
+         patch("app.worker.DNSEnricher") as mock_dns_class, \
+         patch("app.worker.PostgresStorage") as mock_pg_class, \
+         patch("app.worker.ClickHouseStorage") as mock_ch_class, \
+         patch("app.worker.settings") as mock_settings:
+
+        mock_settings.STORAGE_BATCH_SIZE = 100
+        mock_pg_class.return_value.connect = AsyncMock()
+        mock_ch_class.return_value.connect = AsyncMock()
+        mock_geoip_class.return_value.lookup.side_effect = RuntimeError("boom")
+        mock_dns_class.return_value.lookup = AsyncMock(return_value=None)
+
+        worker = FlowWorker(queue)
+        worker_task = asyncio.create_task(worker.run())
+        await asyncio.sleep(0.15)  # enough time to hit the exception + sleep(1) skipped by mock
+        worker_task.cancel()
+        try:
+            await worker_task
+        except asyncio.CancelledError:
+            pass

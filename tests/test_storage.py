@@ -43,6 +43,40 @@ async def test_postgres_storage_connect_and_save():
         mock_conn.executemany.assert_called_once()
 
 @pytest.mark.asyncio
+async def test_postgres_connect_failure():
+    storage = PostgresStorage()
+    with patch("asyncpg.create_pool", new_callable=AsyncMock, side_effect=Exception("conn refused")):
+        await storage.connect()
+        assert storage.pool is None
+
+
+@pytest.mark.asyncio
+async def test_postgres_save_batch_no_pool():
+    storage = PostgresStorage()
+    # pool=None, should return silently
+    await storage.save_batch([])
+
+
+@pytest.mark.asyncio
+async def test_postgres_save_batch_insert_error():
+    storage = PostgresStorage()
+    mock_pool = MagicMock()
+    mock_conn = AsyncMock()
+    mock_conn.executemany.side_effect = Exception("insert error")
+    mock_pool.acquire.return_value.__aenter__.return_value = mock_conn
+
+    with patch("asyncpg.create_pool", new_callable=AsyncMock, return_value=mock_pool):
+        await storage.connect()
+
+    event = FlowEvent(
+        src_ip="1.1.1.1", dst_ip="2.2.2.2", src_port=0, dst_port=0, protocol=0,
+        bytes=0, packets=0, start_time=datetime.now(timezone.utc),
+        end_time=datetime.now(timezone.utc), input_interface=0, output_interface=0
+    )
+    await storage.save_batch([event])  # should log error, not raise
+
+
+@pytest.mark.asyncio
 async def test_clickhouse_storage_connect_and_save():
     storage = ClickHouseStorage()
     
@@ -72,3 +106,33 @@ async def test_clickhouse_storage_connect_and_save():
             "INSERT INTO otto.flows VALUES",
             [(event.start_time.replace(tzinfo=None), "192.168.1.1", "10.0.0.1", 80, 443, 6, 100, 1, "", "", "", "")]
         )
+
+
+@pytest.mark.asyncio
+async def test_clickhouse_connect_failure():
+    storage = ClickHouseStorage()
+    with patch("app.storage.clickhouse.Client", side_effect=Exception("conn refused")):
+        await storage.connect()
+        assert storage.client is None
+
+
+@pytest.mark.asyncio
+async def test_clickhouse_save_batch_no_client():
+    storage = ClickHouseStorage()
+    await storage.save_batch([])  # client=None, should return silently
+
+
+@pytest.mark.asyncio
+async def test_clickhouse_save_batch_insert_error():
+    storage = ClickHouseStorage()
+    mock_client = MagicMock()
+    mock_client.execute.side_effect = [None, None, Exception("insert error")]  # init_db calls, then save fails
+    with patch("app.storage.clickhouse.Client", return_value=mock_client):
+        await storage.connect()
+
+    event = FlowEvent(
+        src_ip="1.1.1.1", dst_ip="2.2.2.2", src_port=0, dst_port=0, protocol=0,
+        bytes=0, packets=0, start_time=datetime.now(timezone.utc),
+        end_time=datetime.now(timezone.utc), input_interface=0, output_interface=0
+    )
+    await storage.save_batch([event])  # should log error, not raise

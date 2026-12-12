@@ -3,6 +3,7 @@ import asyncio
 from unittest.mock import MagicMock, AsyncMock, patch
 from app.enrichment.dns import DNSEnricher
 from app.enrichment.geoip import GeoIPEnricher
+from app.logger import setup_logging
 from app.config import settings
 
 @pytest.mark.asyncio
@@ -44,6 +45,26 @@ def test_geoip_enricher_disabled():
         assert country is None
         assert city is None
         enricher.close()
+
+def test_setup_logging():
+    setup_logging()  # should not raise
+
+
+def test_geoip_enricher_init_exception():
+    with patch("geoip2.database.Reader", side_effect=RuntimeError("unexpected")):
+        enricher = GeoIPEnricher()
+        assert enricher.reader is None
+
+
+def test_geoip_enricher_lookup_failure_with_reader():
+    mock_reader = MagicMock()
+    mock_reader.city.side_effect = Exception("lookup error")
+    with patch("geoip2.database.Reader", return_value=mock_reader):
+        enricher = GeoIPEnricher()
+        country, city = enricher.lookup("1.2.3.4")
+        assert country is None
+        assert city is None
+
 
 def test_geoip_enricher_success():
     mock_reader = MagicMock()
