@@ -73,7 +73,8 @@ async def test_postgres_save_batch_insert_error():
         bytes=0, packets=0, start_time=datetime.now(timezone.utc),
         end_time=datetime.now(timezone.utc), input_interface=0, output_interface=0
     )
-    await storage.save_batch([event])  # should log error, not raise
+    with patch("asyncio.sleep", new_callable=AsyncMock):
+        await storage.save_batch([event])  # should retry then log error, not raise
 
 
 @pytest.mark.asyncio
@@ -126,7 +127,8 @@ async def test_clickhouse_save_batch_no_client():
 async def test_clickhouse_save_batch_insert_error():
     storage = ClickHouseStorage()
     mock_client = MagicMock()
-    mock_client.execute.side_effect = [None, None, Exception("insert error")]  # init_db calls, then save fails
+    # 2 calls for init_db, then 3 failures (1 attempt + 2 retries)
+    mock_client.execute.side_effect = [None, None] + [Exception("insert error")] * 3
     with patch("app.storage.clickhouse.Client", return_value=mock_client):
         await storage.connect()
 
@@ -135,4 +137,5 @@ async def test_clickhouse_save_batch_insert_error():
         bytes=0, packets=0, start_time=datetime.now(timezone.utc),
         end_time=datetime.now(timezone.utc), input_interface=0, output_interface=0
     )
-    await storage.save_batch([event])  # should log error, not raise
+    with patch("asyncio.sleep", new_callable=AsyncMock):
+        await storage.save_batch([event])  # should retry then log error, not raise

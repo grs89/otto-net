@@ -11,14 +11,15 @@ class ClickHouseStorage:
 
     async def connect(self):
         try:
-            self.client = Client(
+            loop = asyncio.get_running_loop()
+            self.client = await loop.run_in_executor(None, lambda: Client(
                 host=settings.CLICKHOUSE_HOST,
                 port=settings.CLICKHOUSE_PORT,
                 user=settings.CLICKHOUSE_USER,
                 password=settings.CLICKHOUSE_PASSWORD
-            )
+            ))
             logger.info("clickhouse_client_initialized")
-            self.init_db()
+            await loop.run_in_executor(None, self.init_db)
         except Exception as e:
             logger.error("clickhouse_connection_failed", error=str(e))
 
@@ -45,17 +46,22 @@ class ClickHouseStorage:
     async def save_batch(self, events: List[FlowEvent]):
         if not self.client:
             return
-        
-        try:
-            data = [
-                (e.start_time.replace(tzinfo=None), e.src_ip, e.dst_ip, e.src_port, e.dst_port, e.protocol, e.bytes, e.packets, 
-                 e.src_country or "", e.dst_country or "", e.src_hostname or "", e.dst_hostname or "")
-                for e in events
-            ]
-            self.client.execute(
-                f"INSERT INTO {settings.CLICKHOUSE_DATABASE}.flows VALUES",
-                data
-            )
-            logger.debug("clickhouse_batch_inserted", count=len(events))
-        except Exception as e:
-            logger.error("clickhouse_insert_failed", error=str(e))
+
+        data = [
+            (e.start_time.replace(tzinfo=None), e.src_ip, e.dst_ip, e.src_port, e.dst_port, e.protocol, e.bytes, e.packets,
+             e.src_country or "", e.dst_country or "", e.src_hostname or "", e.dst_hostname or "")
+            for e in events
+        ]
+        loop = asyncio.get_running_loop()
+        for attempt in range(settings.STORAGE_RETRY_BACKOFF + 1):
+            try:
+                await loop.run_in_executor(None, lambda: self.client.execute(
+                    f"INSERT INTO {settings.CLICKHOUSE_DATABASE}.flows VALUES", data
+                ))
+                logger.debug("clickhouse_batch_inserted", count=len(events))
+                return
+            except Exception as e:
+                if attempt < settings.STORAGE_RETRY_BACKOFF:
+                    await asyncio.sleep(2 ** attempt)
+                else:
+                    logger.error("clickhouse_insert_failed", error=str(e))

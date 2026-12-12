@@ -33,6 +33,11 @@ async def main():
     except asyncio.CancelledError:
         logger.info("otto_net_shutting_down")
     finally:
+        worker_task.cancel()
+        try:
+            await worker_task
+        except asyncio.CancelledError:
+            pass
         transport.close()
 
 if __name__ == "__main__":

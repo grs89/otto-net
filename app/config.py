@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     POSTGRES_DSN: str = "postgresql://otto:otto@localhost:5432/ottonet"
     STORAGE_BATCH_SIZE: int = 500
     STORAGE_RETRY_BACKOFF: int = 2
+    STORAGE_FLUSH_INTERVAL: int = 5
     
     # Storage - ClickHouse
     CLICKHOUSE_HOST: str = "localhost"

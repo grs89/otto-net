@@ -9,7 +9,6 @@ class PostgresStorage:
     def __init__(self):
         self.pool = None
         self.batch = []
-        self.lock = asyncio.Lock()
 
     async def connect(self):
         try:
@@ -42,19 +41,22 @@ class PostgresStorage:
     async def save_batch(self, events: List[FlowEvent]):
         if not self.pool:
             return
-        
-        async with self.pool.acquire() as conn:
+
+        data = [
+            (e.start_time, e.src_ip, e.dst_ip, e.src_port, e.dst_port, e.protocol, e.bytes, e.packets, e.src_country, e.src_hostname, e.is_anomaly)
+            for e in events
+        ]
+        for attempt in range(settings.STORAGE_RETRY_BACKOFF + 1):
             try:
-                # Prepare data for executemany
-                data = [
-                    (e.start_time, e.src_ip, e.dst_ip, e.src_port, e.dst_port, e.protocol, e.bytes, e.packets, e.src_country, e.src_hostname, e.is_anomaly)
-                    for e in events
-                ]
-                await conn.executemany("""
-                    INSERT INTO flows (start_time, src_ip, dst_ip, src_port, dst_port, protocol, bytes, packets, src_country, src_hostname, is_anomaly)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-                """, data)
+                async with self.pool.acquire() as conn:
+                    await conn.executemany("""
+                        INSERT INTO flows (start_time, src_ip, dst_ip, src_port, dst_port, protocol, bytes, packets, src_country, src_hostname, is_anomaly)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                    """, data)
                 logger.debug("postgres_batch_inserted", count=len(events))
+                return
             except Exception as e:
-                logger.error("postgres_insert_failed", error=str(e))
-                # Logic for exponential backoff retry could go here
+                if attempt < settings.STORAGE_RETRY_BACKOFF:
+                    await asyncio.sleep(2 ** attempt)
+                else:
+                    logger.error("postgres_insert_failed", error=str(e))
