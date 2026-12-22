@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags: ['**']
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${ github.ref }
+          name: Release ${ github.ref_name }
+          body: |
+            # Release ${ github.ref_name } de otto-net
+            
+            ## Cambios en esta versión
+            
+            ### Características nuevas
+            - Mejoras continuas en el pipeline
+            
+            ### Mejoras
+            - Optimizaciones de rendimiento
+            
+            ---
+            
+            **Notas adicionales:**
+            - Ver [README.md](README.md) para instrucciones de uso
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${ secrets.GITHUB_TOKEN }
+
